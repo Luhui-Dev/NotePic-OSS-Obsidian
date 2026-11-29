@@ -29,7 +29,7 @@ jobs:
           cache-dependency-path: package-lock.json
 
       - name: Install dependencies
-        run: npm ci || npm install
+        run: npm ci
 
       - name: Run tests
         run: npm test
@@ -38,28 +38,60 @@ jobs:
         run: npm run build
 
       - name: Verify PROTOCOL_VERSION matches NotePic-OSS-CLI's latest release
-        if: ${{ github.event_name != 'workflow_dispatch' || !inputs.skip_protocol_check }}
+        if: ${{ github.ref_type == 'tag' && !inputs.skip_protocol_check }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash scripts/check-protocol-version.sh
 
-      - name: Verify manifest version matches tag
+      - name: Verify release versions and assets
         id: ver
         run: |
-          VERSION="${GITHUB_REF_NAME}"
-          MANIFEST=$(node -p "require('./manifest.json').version")
-          if [ "$VERSION" != "$MANIFEST" ]; then
-            echo "Tag version '$VERSION' does not match manifest version '$MANIFEST'"
+          VERSION=$(node -p "require('./manifest.json').version")
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$VERSION" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag '$GITHUB_REF_NAME' does not match manifest version '$VERSION'"
             exit 1
           fi
+          node - "$VERSION" <<'NODE'
+          const expected = process.argv[2];
+          const manifest = require('./manifest.json');
+          const lock = require('./package-lock.json');
+          const versions = {
+            'package.json': require('./package.json').version,
+            'package-lock.json': lock.version,
+            'package-lock.json packages[""]': lock.packages[''].version,
+          };
+          for (const [file, version] of Object.entries(versions)) {
+            if (version !== expected) {
+              throw new Error(`${file} version '${version}' does not match manifest version '${expected}'`);
+            }
+          }
+          if (!/^\d+\.\d+\.\d+$/.test(manifest.version)) {
+            throw new Error(`Invalid manifest version '${manifest.version}'`);
+          }
+          NODE
+          test -s main.js
+          test -s manifest.json
+          test -s styles.css
+          node --check main.js
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
+      - name: Attest release assets
+        if: github.ref_type == 'tag'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            main.js
+            manifest.json
+            styles.css
+
       - name: Create GitHub release
+        if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
           name: NotePic-OSS-Obsidian v${{ steps.ver.outputs.version }}
           generate_release_notes: true
+          fail_on_unmatched_files: true
           files: |
             main.js
             manifest.json
@@ -74,11 +106,3 @@ jobs:
             ```
 
             The tag name must match `manifest.json.version` for Obsidian community plugin releases.
-
-      - name: Attest release assets
-        uses: actions/attest-build-provenance@v2
-        with:
-          subject-path: |
-            main.js
-            manifest.json
-            styles.css
