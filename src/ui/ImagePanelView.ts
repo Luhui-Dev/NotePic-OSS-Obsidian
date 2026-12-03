@@ -535,7 +535,7 @@ export class ImagePanelView extends ItemView {
     let failed = 0;
     for (const file of files.values()) {
       try {
-        await this.app.vault.delete(file);
+        await this.app.fileManager.trashFile(file);
       } catch (e) {
         failed++;
         console.warn(`NotePic OSS: failed to delete local file ${file.path}`, e);
@@ -847,7 +847,7 @@ export class ImagePanelView extends ItemView {
     const failed: string[] = [];
     for (const asset of selected) {
       try {
-        await this.app.vault.delete(asset.file);
+        await this.app.fileManager.trashFile(asset.file);
         deleted++;
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
